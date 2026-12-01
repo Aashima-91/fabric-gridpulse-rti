@@ -1,0 +1,27 @@
+// 00_raw_table.kql
+// GridPulse: landing table for events arriving from the Eventstream (Eventhouse destination, direct ingestion).
+// Run each command separately (a management command starting with "." cannot share a block with a query).
+// When rebuilding: create this table FIRST, then point the Eventstream's Eventhouse destination at it
+// and choose the existing mapping name "raw_nem_dispatch_mapping".
+
+.create table raw_nem_dispatch (
+    event_key: string,
+    region_id: string,
+    settlement_time_nem: datetime,
+    settlement_time_utc: datetime,
+    run_no: int,
+    rrp: real,
+    price_status: string,
+    total_demand: real,
+    available_generation: real,
+    dispatchable_generation: real,
+    net_interchange: real,
+    demand_and_nonsched_gen: real,
+    intermittent_generation: real,
+    source_file: string,
+    ingest_time_utc: datetime
+)
+
+// JSON ingestion mapping (exported from the live table; paths are top-level properties).
+.create table raw_nem_dispatch ingestion json mapping 'raw_nem_dispatch_mapping'
+'[{"column":"event_key","path":"$[\'event_key\']"},{"column":"region_id","path":"$[\'region_id\']"},{"column":"settlement_time_nem","path":"$[\'settlement_time_nem\']"},{"column":"settlement_time_utc","path":"$[\'settlement_time_utc\']"},{"column":"run_no","path":"$[\'run_no\']"},{"column":"rrp","path":"$[\'rrp\']"},{"column":"price_status","path":"$[\'price_status\']"},{"column":"total_demand","path":"$[\'total_demand\']"},{"column":"available_generation","path":"$[\'available_generation\']"},{"column":"dispatchable_generation","path":"$[\'dispatchable_generation\']"},{"column":"net_interchange","path":"$[\'net_interchange\']"},{"column":"demand_and_nonsched_gen","path":"$[\'demand_and_nonsched_gen\']"},{"column":"intermittent_generation","path":"$[\'intermittent_generation\']"},{"column":"source_file","path":"$[\'source_file\']"},{"column":"ingest_time_utc","path":"$[\'ingest_time_utc\']"}]'

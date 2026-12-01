@@ -1,0 +1,60 @@
+// 01_setup.kql
+// GridPulse: data-quality rules, clean and quarantine tables, and the update policies that fill them.
+// Run order: after 00_raw_table.kql. Run each command separately.
+// Design: ONE function holds the data-quality rules (fn_nem_with_reason); the clean and quarantine
+// functions both filter its output, so the rules live in a single place.
+
+// 1. Single source of truth for the data-quality rules.
+// Negative prices are real in this market, and so is near-zero or negative demand in SA1 at midday
+// (rooftop solar), so rules use plausibility ranges, not sign checks.
+// Planted faults map to: null rrp -> missing_rrp, null/"N/A" demand -> missing_total_demand,
+// 999999 price -> rrp_out_of_range. (schema_drift lands as null rrp, so also missing_rrp.)
+.create-or-alter function with (folder="dq") fn_nem_with_reason() {
+    raw_nem_dispatch
+    | extend reason = case(
+        isnull(rrp), "missing_rrp",
+        isnull(total_demand), "missing_total_demand",
+        rrp < -1000.0 or rrp > 30000.0, "rrp_out_of_range",
+        total_demand < -1000 or total_demand > 25000, "demand_out_of_range",
+        not(region_id in ("NSW1","QLD1","SA1","TAS1","VIC1")), "unknown_region",
+        "")
+}
+
+// 2. Target tables.
+.create table clean_nem_dispatch (
+    event_key:string, region_id:string, settlement_time_nem:datetime, settlement_time_utc:datetime,
+    run_no:int, rrp:real, price_status:string, total_demand:real, available_generation:real,
+    dispatchable_generation:real, net_interchange:real, demand_and_nonsched_gen:real,
+    intermittent_generation:real, source_file:string, ingest_time_utc:datetime, processed_time:datetime)
+
+.create table quarantine_nem_dispatch (
+    event_key:string, region_id:string, settlement_time_nem:datetime, settlement_time_utc:datetime,
+    run_no:int, rrp:real, price_status:string, total_demand:real, available_generation:real,
+    dispatchable_generation:real, net_interchange:real, demand_and_nonsched_gen:real,
+    intermittent_generation:real, source_file:string, ingest_time_utc:datetime, reason:string, processed_time:datetime)
+
+// 3. Functions that feed the target tables (columns must match the tables in order and type).
+.create-or-alter function with (folder="dq") fn_clean_nem_dispatch() {
+    fn_nem_with_reason()
+    | where reason == ""
+    | project event_key, region_id, settlement_time_nem, settlement_time_utc, run_no, rrp, price_status,
+              total_demand, available_generation, dispatchable_generation, net_interchange,
+              demand_and_nonsched_gen, intermittent_generation, source_file, ingest_time_utc,
+              processed_time = now()
+}
+
+.create-or-alter function with (folder="dq") fn_quarantine_nem_dispatch() {
+    fn_nem_with_reason()
+    | where reason != ""
+    | project event_key, region_id, settlement_time_nem, settlement_time_utc, run_no, rrp, price_status,
+              total_demand, available_generation, dispatchable_generation, net_interchange,
+              demand_and_nonsched_gen, intermittent_generation, source_file, ingest_time_utc,
+              reason, processed_time = now()
+}
+
+// 4. Update policies: every newly ingested raw row is routed to clean OR quarantine automatically.
+.alter table clean_nem_dispatch policy update
+@'[{"IsEnabled": true, "Source": "raw_nem_dispatch", "Query": "fn_clean_nem_dispatch()", "IsTransactional": false}]'
+
+.alter table quarantine_nem_dispatch policy update
+@'[{"IsEnabled": true, "Source": "raw_nem_dispatch", "Query": "fn_quarantine_nem_dispatch()", "IsTransactional": false}]'

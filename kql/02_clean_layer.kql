@@ -1,0 +1,29 @@
+// 02_clean_layer.kql
+// GridPulse: one-off backfill of history into the clean layer, and the deduplicating materialized view.
+// Run order: after 01_setup.kql. Run each command separately.
+// Note: update policies only apply to NEW rows, so existing raw rows are copied once with .append.
+// If the .append overlaps rows the policy already processed you can get duplicates in clean_nem_dispatch;
+// that is harmless because everything downstream reads from mv_nem_latest.
+
+// 1. One-off backfill of rows that were ingested before the update policies existed.
+.append clean_nem_dispatch <| fn_clean_nem_dispatch()
+
+.append quarantine_nem_dispatch <| fn_quarantine_nem_dispatch()
+
+// 2. One row per event_key: if the same event arrives twice (or is revised), keep the latest ingested copy.
+.create materialized-view with (backfill=true) mv_nem_latest on table clean_nem_dispatch
+{
+    clean_nem_dispatch
+    | summarize arg_max(ingest_time_utc, *) by event_key
+}
+
+// 3. Checks. Always query the view with materialized_view("...") so results include the newest rows.
+// Exact duplicate check (dcount() is approximate, so do not use it for this):
+materialized_view("mv_nem_latest")
+| summarize n = count() by event_key
+| where n > 1
+
+// Exact rows vs keys:
+let keys = toscalar(materialized_view("mv_nem_latest") | summarize by event_key | count);
+let rows = toscalar(materialized_view("mv_nem_latest") | count);
+print rows, keys

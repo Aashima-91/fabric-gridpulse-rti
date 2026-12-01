@@ -1,0 +1,49 @@
+// 04_dq_checks.kql
+// GridPulse: data-quality and pipeline-health checks. Run each query separately.
+
+// 1. Quarantine totals by reason
+quarantine_nem_dispatch
+| summarize rows = count() by reason
+| order by rows desc
+
+// 2. Quarantine over time
+quarantine_nem_dispatch
+| summarize rows = count() by reason, hour = bin(ingest_time_utc, 1h)
+| order by hour asc
+
+// 3. Duplicate keys that exist in clean (the materialized view removes them)
+clean_nem_dispatch
+| summarize n = count() by event_key
+| where n > 1
+| summarize duplicated_keys = count()
+
+// 4. Reconciliation: every raw row should end up in clean or quarantine
+// (a small constant gap can remain from the one-off .append overlapping the update policy)
+print raw = toscalar(raw_nem_dispatch | count),
+      clean = toscalar(clean_nem_dispatch | count),
+      quarantine = toscalar(quarantine_nem_dispatch | count)
+
+// 5. Rows rejected during ingestion (for example a non-numeric value in a numeric column)
+.show ingestion failures
+| where Table == "raw_nem_dispatch"
+| top 20 by FailedOn desc
+
+// 6. Freshness: latest interval seen at each stage (compare with the current time in UTC)
+print raw = toscalar(raw_nem_dispatch | summarize max(settlement_time_utc)),
+      clean = toscalar(clean_nem_dispatch | summarize max(settlement_time_utc)),
+      quarantine = toscalar(quarantine_nem_dispatch | summarize max(settlement_time_utc)),
+      mv = toscalar(materialized_view("mv_nem_latest") | summarize max(settlement_time_utc))
+
+// 7. Gap detection: missing 5-minute intervals for one region (no rows = no gaps)
+materialized_view("mv_nem_latest")
+| where region_id == "VIC1"
+| order by settlement_time_utc asc
+| extend gap_min = datetime_diff('minute', settlement_time_utc, prev(settlement_time_utc))
+| where gap_min > 5
+| project settlement_time_utc, gap_min
+
+// 8. Ingestion latency: producer to Eventhouse
+raw_nem_dispatch
+| where ingest_time_utc > ago(1h)
+| extend latency = ingestion_time() - ingest_time_utc
+| summarize p50 = percentile(latency, 50), p95 = percentile(latency, 95)

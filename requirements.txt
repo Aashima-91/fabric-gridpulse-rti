@@ -1,0 +1,4 @@
+azure-eventhub
+requests
+python-dotenv
+tzdata

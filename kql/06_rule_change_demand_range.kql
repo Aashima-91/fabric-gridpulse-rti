@@ -1,0 +1,42 @@
+// 06_rule_change_demand_range.kql
+// GridPulse: change log for one data-quality rule. Only needed on a deployment that ran the original rule.
+// Fresh deployments already get the final rule from 01_setup.kql.
+//
+// Problem found: the original rule "total_demand <= 0 -> non_positive_demand" quarantined a real row
+// (SA1, 2026-11-30 04:05 UTC, total_demand -5.56; source file PUBLIC_DISPATCHIS_202611301405_*).
+// South Australia can reach near-zero or negative demand at midday because of rooftop solar,
+// so the rule was a false positive. It is replaced by a plausibility range.
+// Run each command separately.
+
+// 1. Update the rule (same function as in 01_setup.kql).
+.create-or-alter function with (folder="dq") fn_nem_with_reason() {
+    raw_nem_dispatch
+    | extend reason = case(
+        isnull(rrp), "missing_rrp",
+        isnull(total_demand), "missing_total_demand",
+        rrp < -1000.0 or rrp > 30000.0, "rrp_out_of_range",
+        total_demand < -1000 or total_demand > 25000, "demand_out_of_range",
+        not(region_id in ("NSW1","QLD1","SA1","TAS1","VIC1")), "unknown_region",
+        "")
+}
+
+// 2. Confirm the raw row is intact.
+raw_nem_dispatch
+| where region_id == "SA1" and settlement_time_utc == datetime(2026-11-30 04:05:00)
+| project total_demand, available_generation, demand_and_nonsched_gen, rrp, source_file
+
+// 3. Move the affected row from quarantine to clean.
+.append clean_nem_dispatch <|
+    fn_clean_nem_dispatch()
+    | where region_id == "SA1" and settlement_time_utc == datetime(2026-11-30 04:05:00)
+
+.delete table quarantine_nem_dispatch records <|
+    quarantine_nem_dispatch
+    | where reason == "non_positive_demand"
+
+// 4. Verify.
+clean_nem_dispatch
+| where region_id == "SA1" and settlement_time_utc == datetime(2026-11-30 04:05:00)
+
+quarantine_nem_dispatch
+| summarize rows = count() by reason

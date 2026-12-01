@@ -1,0 +1,6 @@
+.env
+.venv/
+__pycache__/
+state.json
+injected_faults.jsonl
+.DS_Store

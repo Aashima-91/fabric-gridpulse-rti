@@ -1,0 +1,38 @@
+// 05_alerts.kql
+// GridPulse: alert log. Spot-price spikes are recorded in a table, shown as a dashboard tile.
+// (Email/Teams alert actions were not usable on the organisation account, so alerting is a log table.)
+// Run order: after 02_clean_layer.kql. Run each command separately.
+
+// 1. Alert table
+.create table price_alerts (
+    event_key:string, region_id:string, settlement_time_utc:datetime,
+    rrp:real, threshold:real, alert_time:datetime)
+
+// 2. Rule. The threshold is set once and used for both the filter and the label.
+// To change it later, edit threshold_value, run .create-or-alter again, then rebuild the table (step 4).
+.create-or-alter function with (folder="alerts") fn_price_alerts() {
+    let threshold_value = 300.0;
+    clean_nem_dispatch
+    | where rrp > threshold_value
+    | project event_key, region_id, settlement_time_utc, rrp, threshold = threshold_value, alert_time = now()
+}
+
+// 3. Update policy: every new clean row is checked automatically
+// (the policy calls the function by name, so changing the function needs no policy change).
+.alter table price_alerts policy update
+@'[{"IsEnabled": true, "Source": "clean_nem_dispatch", "Query": "fn_price_alerts()", "IsTransactional": false}]'
+
+// 4. Fill in history (and rebuild after a threshold change)
+.clear table price_alerts data
+
+.append price_alerts <| fn_price_alerts()
+
+// 5. Check
+price_alerts
+| summarize alerts = count(), lowest_price = min(rrp), highest_price = max(rrp) by region_id
+
+// ---- Dashboard tile: "Latest 20 price alerts" (Table visual; independent of the time range) ----
+// price_alerts
+// | summarize arg_max(alert_time, *) by event_key
+// | top 20 by settlement_time_utc desc
+// | project time_melb = datetime_utc_to_local(settlement_time_utc, "Australia/Melbourne"), region_id, rrp, threshold

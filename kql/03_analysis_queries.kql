@@ -1,0 +1,48 @@
+// 03_analysis_queries.kql
+// GridPulse: reusable analysis queries. All read from the deduplicated view, never from clean_nem_dispatch.
+// The dashboard versions of these add the _startTime / _endTime / _region dashboard parameters;
+// those are shown at the bottom for reference.
+
+// 1. Latest price and demand per region
+materialized_view("mv_nem_latest")
+| summarize arg_max(settlement_time_utc, rrp, total_demand) by region_id
+
+// 2. Hourly average and max price and average demand, last 24 hours
+materialized_view("mv_nem_latest")
+| where settlement_time_utc > ago(24h)
+| summarize avg_price = avg(rrp), max_price = max(rrp), avg_demand = avg(total_demand)
+    by region_id, hour = bin(settlement_time_utc, 1h)
+| order by hour asc
+
+// 3. Negative-price intervals by region
+materialized_view("mv_nem_latest")
+| where rrp < 0
+| summarize negative_intervals = count() by region_id
+
+// ---- Dashboard tile queries (use the dashboard parameters; they will not run in a plain queryset) ----
+
+// Spot price over time (Line chart: X = time_melb, Y = rrp, series = region_id)
+// materialized_view("mv_nem_latest")
+// | where settlement_time_utc between (_startTime .. _endTime)
+// | where region_id in (_region)
+// | project time_melb = datetime_utc_to_local(settlement_time_utc, "Australia/Melbourne"), region_id, rrp
+// | order by time_melb asc
+
+// Demand over time: same as above with total_demand in place of rrp.
+
+// Average price by hour (Column chart: X = hour, Y = avg_price, series = region_id)
+// materialized_view("mv_nem_latest")
+// | where settlement_time_utc between (_startTime .. _endTime)
+// | where region_id in (_region)
+// | summarize avg_price = avg(rrp) by region_id, hour = bin(datetime_utc_to_local(settlement_time_utc, "Australia/Melbourne"), 1h)
+// | order by hour asc
+
+// Latest price and demand by region (KPI or Table)
+// materialized_view("mv_nem_latest")
+// | summarize arg_max(settlement_time_utc, rrp, total_demand) by region_id
+// | project region_id, price = rrp, demand = total_demand
+
+// Quarantined rows by reason (Bar chart)
+// quarantine_nem_dispatch
+// | where ingest_time_utc between (_startTime .. _endTime)
+// | summarize rows = count() by reason
