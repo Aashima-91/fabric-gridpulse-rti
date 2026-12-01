@@ -1,3 +1,9 @@
+
+
+https://github.com/user-attachments/assets/4ab94176-d282-484c-a8a3-e924f8c0fb17
+
+
+
 # GridPulse: real-time electricity market pipeline on Microsoft Fabric
 
 A streaming data pipeline built on **Microsoft Fabric Real-Time Intelligence**. It ingests live
